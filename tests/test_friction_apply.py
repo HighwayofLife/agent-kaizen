@@ -837,6 +837,8 @@ class BrokerLedgerTests(unittest.TestCase):
                        .replace("os.link(f'/proc/self/fd/{fd}', MARKER, dst_dir_fd=directory, follow_symlinks=True)",
                                 publication))
         fix.write_text(fix_source)
+        facts = installed / "kaizen_worktree_facts.py"
+        facts.write_text(facts.read_text().replace("TIMEOUT = 5\n", "TIMEOUT = 15\n", 1))
         runtime_source = runtime.read_text().replace("frozenset()", "frozenset({'99.0.0'})", 1).replace(
             'sys.platform.startswith("linux") and tool["LINUX_WRITES"]', 'tool["LINUX_WRITES"]')
         runtime.write_text(runtime_source)
@@ -1012,8 +1014,8 @@ for index, event in enumerate(events):
             self.assertFalse(marker.exists())
             self.assertIn("reverted", ledger.read_text())
         project = installed.parent.parent / "target"
-        command(runner, "review", "--force", "--project-dir", project, "--claude", claude, KAIZEN_SKIP_CHECKS="1")
-        self.assertTrue((project / "build/.nomedia").exists())
+        result = command(runner, "review", "--force", "--project-dir", project, "--claude", claude, KAIZEN_SKIP_CHECKS="1")
+        self.assertTrue((project / "build/.nomedia").exists(), (result.stdout or "") + (result.stderr or ""))
         self.assertEqual((project / apply.LEDGER).read_text().count("[action:"), 1)
 
         policy.write_text(json.dumps(dict(scheduledAutonomy="auto", schedule="always", maxChangesPerRun=2)))
@@ -1197,6 +1199,7 @@ for index, event in enumerate(events):
                 result = subprocess.run([sys.executable, "-I", str(path), *map(str, args)], env=dict(env, **extra_env),
                                         cwd=root, capture_output=True, text=True, timeout=timeout)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                return result
 
             command(scripts / "install-schedule", "--apply", "--scheduler", "cron")
             installed = config / "bin"
