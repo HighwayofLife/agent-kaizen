@@ -257,7 +257,7 @@ def input_path(entry, project, key):
 
 def write_csv(path, fields, rows):
     with open(path, 'w', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         for row in rows:
             writer.writerow({k: cell(row.get(k)) for k in fields})
@@ -320,7 +320,7 @@ def series(args, project, entry):
     write_csv(args.out, fields, rows)
     if args.long:
         with open(args.long, 'w', newline='') as stream:
-            writer = csv.writer(stream)
+            writer = csv.writer(stream, lineterminator="\n")
             writer.writerow(['date', 'metric', 'value'])
             for row in rows:
                 for key in fields[1:]:
@@ -376,7 +376,7 @@ def snapshot(args, project, entry):
             print(f'{args.out}: header {header} differs from current columns {fields}', file=sys.stderr)
             return 2
     with open(args.out, 'a', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
         if not exists:
             writer.writeheader()
         writer.writerow({k: cell(v) for k, v in row.items()})
