@@ -679,6 +679,22 @@ The `review_economics` JSON key reports landed and fix counts, fixes per landed 
 
 Example: `packet-report --project . --markdown`.
 
+## delivery-series
+
+Write daily delivery and check metrics (UTC days, zero-filled) for a project, backfilled from its logs.
+
+```text
+usage: delivery-series --project DIR [--since YYYY-MM-DD] [--until YYYY-MM-DD]
+                       --out daily.csv [--long long.csv] [--config PATH]
+       delivery-series --project DIR --snapshot --out snapshots.csv
+```
+
+Inputs come from `projectCommands[DIR]` in `~/.claude/agent-kaizen.json`, with defaults relative to DIR: `outcomeLog` (`out/packets.jsonl`), `unityCheckLog` (`out/metrics/unity-checks.jsonl`), `unitySlotLog` (`out/metrics/unity-slots.jsonl`), plus first-parent merge commits on the default branch (and those with a `Fix-Origin:` trailer). A missing input leaves its columns empty and is reported on stderr. The project is only read. Packets count on the day of their `ts`; Unity runs on the day of `ts_start`, using the runs that logged a `slot_wait` phase (the `tools/speed_report.py` population; `unity_runs` excludes skipped runs, the per-verdict columns include them). `--long` also writes tidy `date,metric,value` rows.
+
+`--snapshot` appends one row (UTC time, `dirty_worktrees`, `oldest_dirty_h`, `worktrees_total`, then one column per `projectCommands[DIR].gauges` entry). A gauge is `{"name": ["cmd", "arg"]}`; the command prints one integer, and a non-zero exit or other output gives an empty cell. The header is written once; a changed column set is refused.
+
+Example: `delivery-series --project . --out out/daily.csv --long out/long.csv`.
+
 ## kaizen-project-report
 
 Report outcomes, calibration proposals, configured command output and pending ledger rows for an enrolled project. Global `projectCommands` supplies argv lists; each command has a 120-second timeout.

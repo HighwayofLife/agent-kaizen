@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Write daily delivery and check metrics (UTC days) from a project's logs and git.
+
+Read-only on the project. Inputs come from the project's projectCommands entry in
+~/.claude/agent-kaizen.json (outcomeLog, unityCheckLog, unitySlotLog, gauges) with
+defaults relative to --project. A missing input leaves its columns empty.
+--snapshot appends one row of current gauges (dirty worktrees plus configured
+gauge commands) instead; those cannot be backfilled.
+"""
+import argparse
+import csv
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+import json
+import math
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import sys
+
+DEFAULTS = {'outcomeLog': 'out/packets.jsonl', 'unityCheckLog': 'out/metrics/unity-checks.jsonl',
+            'unitySlotLog': 'out/metrics/unity-slots.jsonl'}
+RISKS = ('low', 'normal', 'high')
+MODELS = ('terra', 'sol', 'astra', 'luna', 'haiku', 'sonnet', 'opus', 'fable')
+AREAS = ('sim', 'unity', 'mixed')
+ORIGINS = ('batch_review', 'final_audit', 'batch_suite', 'playtest', 'owner')
+VERDICTS = ('green', 'red', 'infra', 'timeout', 'skipped', 'aborted')
+SUMS = ('lines', 'rounds', 'dispatches', 'tokens_in', 'tokens_out', 'retests')
+HOURS = ('playmode', 'editmode', 'dotnet', 'lock_wait')  # slot_wait_h is the Unity-run column
+
+
+def percentile(values, percent):
+    return sorted(values)[max(0, math.ceil(len(values) * percent / 100) - 1)] if values else None
+
+
+def num(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def ratio(a, b):
+    return a / b if b else None
+
+
+def day_of_iso(text):
+    return datetime.fromisoformat(text.replace('Z', '+00:00')).astimezone(timezone.utc).date()
+
+
+def day_of_epoch(value):
+    return datetime.fromtimestamp(value, timezone.utc).date()
+
+
+def read_jsonl(path):
+    """Rows of a JSONL file, or None when it is missing. Bad lines are skipped."""
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return None
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def model_family(model):
+    tokens = set(re.split('[-:_ ./]', str(model).lower()))
+    matches = tokens & set(MODELS)
+    return next(iter(matches)) if len(matches) == 1 else 'other'
+
+
+def fix_origin(value):
+    key = str(value).lower().replace('-', '_')
+    return key if key in ORIGINS else 'other'
+
+
+def packet_columns(rows, days):
+    """Per-day packet columns. Later-fix attribution uses the whole file."""
+    stamped = []
+    for row in rows:
+        try:
+            stamped.append((datetime.fromisoformat(row['ts'].replace('Z', '+00:00')), row))
+        except (KeyError, ValueError, AttributeError):
+            continue
+    fixed_at = defaultdict(list)  # packet id -> timestamps of rows that fix it
+    for when, row in stamped:
+        for ref in row.get('fixes') or []:
+            if ref != row.get('id'):
+                fixed_at[ref].append(when)
+    families = sorted({model_family(r.get('model', '')) for _, r in stamped})
+    by_day = defaultdict(list)
+    for when, row in stamped:
+        by_day[when.astimezone(timezone.utc).date()].append((when, row))
+    out = {}
+    for day in days:
+        items = by_day.get(day, [])
+        rs = [r for _, r in items]
+        c = {'packets': len(rs)}
+        for risk in RISKS:
+            c['packets_risk_' + risk] = sum(r.get('risk') == risk for r in rs)
+        fam = Counter(model_family(r.get('model', '')) for r in rs)
+        for name in MODELS + ('other',):
+            c['packets_model_' + name] = fam[name]
+        for area in AREAS:
+            c['packets_area_' + area] = sum(r.get('area') == area for r in rs)
+        c['packets_area_other'] = sum(r.get('area') not in AREAS for r in rs)
+        fixes = [r for r in rs if r.get('fix_origin') is not None]
+        c['fix_packets'] = len(fixes)
+        origins = Counter(fix_origin(r['fix_origin']) for r in fixes)
+        for name in ORIGINS + ('other',):
+            c['fix_origin_' + name] = origins[name]
+        c['fix_share'] = ratio(len(fixes), len(rs))
+        eligible = [r for r in rs if r.get('fix_origin') is None]
+        c['first_pass_n'] = len(eligible)
+        c['first_pass_rate'] = ratio(sum(r.get('status') == 'DONE' and r.get('dispatches') == 1
+                                         and r.get('rounds') == 0 for r in eligible), len(eligible))
+        c['later_fixed'] = sum(any(t > when for t in fixed_at.get(r.get('id'), ())) for when, r in items)
+        c['later_fixed_share'] = ratio(c['later_fixed'], len(rs))
+        walls = [num(r.get('wall_s')) / 60 for r in rs if num(r.get('wall_s')) is not None]
+        lines = [num(r.get('lines')) for r in rs if num(r.get('lines')) is not None]
+        c['wall_min_p50'] = statistics.median(walls) if walls else None
+        c['wall_min_p90'] = percentile(walls, 90)
+        c['lines_p50'] = statistics.median(lines) if lines else None
+        for key in SUMS:
+            c[key if key.startswith('tokens') or key == 'retests' else key + '_sum'] = \
+                sum(num(r.get(key)) or 0 for r in rs)
+        for key in HOURS:
+            c[key + '_h'] = sum(num(r.get(key + '_s')) or 0 for r in rs) / 3600
+        for fam in families:
+            mine = [(w, r) for w, r in items if model_family(r.get('model', '')) == fam]
+            c['packets_' + fam] = len(mine)
+            c['fix_packets_' + fam] = sum(r.get('fix_origin') is not None for _, r in mine)
+            c['later_fixed_' + fam] = sum(any(t > w for t in fixed_at.get(r.get('id'), ())) for w, r in mine)
+        out[day] = c
+    return out
+
+
+def unity_columns(rows, days):
+    by_day = defaultdict(list)
+    for row in rows:
+        if num(row.get('ts_start')) is not None:
+            by_day[day_of_epoch(row['ts_start'])].append(row)
+
+    def phase(row, name):
+        return sum(num(p.get('dur')) or 0 for p in row.get('phases', []) if p.get('name') == name)
+
+    def has_wait(row):
+        return any(p.get('name') == 'slot_wait' for p in row.get('phases', []))
+
+    out = {}
+    for day in days:
+        # Same population as tools/speed_report.py: runs that logged a slot_wait phase.
+        all_rs = [r for r in by_day.get(day, []) if has_wait(r)]
+        rs = [r for r in all_rs if r.get('verdict') != 'skipped']
+        c = {'unity_runs': len(rs)}
+        for v in VERDICTS:
+            c['unity_' + v] = sum(r.get('verdict') == v for r in all_rs)
+        reds = sum(r.get('verdict') == 'red' for r in rs)
+        c['unity_red_share'] = ratio(reds, len(rs))
+        c['unity_hours'] = sum(num(r.get('unity_s')) or 0 for r in rs) / 3600
+        per_packet = defaultdict(list)
+        for r in rs:
+            if r.get('packet') != 'hud-ab':
+                per_packet[r.get('packet', '')].append(r)
+        c['unity_packets'] = len(per_packet)
+        c['unity_runs_per_packet'] = ratio(sum(map(len, per_packet.values())), len(per_packet))
+        secs = [sum(num(r.get('unity_s')) or 0 for r in runs) for runs in per_packet.values()]
+        c['unity_s_per_packet_mean'] = statistics.mean(secs) if secs else None
+        waits = [phase(r, 'slot_wait') for r in rs]
+        c['slot_wait_p50_s'] = statistics.median(waits) if waits else None
+        c['slot_wait_p90_s'] = percentile(waits, 90)
+        c['slot_wait_h'] = sum(waits) / 3600
+        short = [phase(r, 'slot_wait') for r in rs if (num(r.get('unity_s')) or 0) <= 180]
+        c['short_slot_wait_p90_s'] = percentile(short, 90)
+        stage = Counter()
+        for r in rs:
+            for p in r.get('phases', []):
+                if p.get('name') == 'PlayMode':
+                    stage[p.get('stage')] += num(p.get('dur')) or 0
+        c['playmode_stage_a_h'] = stage['A'] / 3600
+        c['playmode_stage_b_h'] = stage['B'] / 3600
+
+        def fx(r):
+            return r.get('fixtures') or {}
+
+        def failed(r):
+            return [k.split('|', 1)[-1] for k, v in fx(r).items() if v.get('failed', 0)]
+        c['journey_passed_while_others_failed'] = sum(
+            sum('Journey' in k for k in fx(r)) >= 10 and any('Journey' not in k for k in failed(r))
+            and not any('Journey' in k for k in failed(r)) for r in rs)
+        c['red_with_leaf_failures'] = sum(r.get('verdict') == 'red' and bool(r.get('test_failures')) for r in rs)
+        c['failure_signatures_distinct'] = len({(f.get('signature'), f.get('mode'), f.get('test'))
+                                                for r in rs for f in r.get('test_failures') or []})
+        out[day] = c
+    return out
+
+
+def slot_columns(rows, days):
+    holds = defaultdict(lambda: defaultdict(float))
+    for row in rows:
+        if row.get('ev') == 'release' and num(row.get('ts')) is not None:
+            holds[day_of_epoch(row['ts'])][row.get('owner') or 'unknown'] += num(row.get('hold_s')) or 0
+    holders = sorted({h for d in holds.values() for h in d})
+    out = {day: {'slot_hold_h_' + h: holds[day][h] / 3600 for h in holders} for day in days}
+    return out, ['slot_hold_h_' + h for h in holders]
+
+
+def git_out(root, *args):
+    try:
+        result = subprocess.run(['git', '--no-optional-locks', '-C', str(root), *args],
+                                capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def default_branch(root):
+    head = git_out(root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
+    for ref in ([head.strip()] if head else []) + ['master', 'main', 'HEAD']:
+        if git_out(root, 'rev-parse', '--verify', '-q', ref) is not None:
+            return ref
+    return None
+
+
+def git_columns(root, days):
+    ref = default_branch(root)
+    text = git_out(root, 'log', ref, '--first-parent', '--merges', '--format=%x01%cI%x02%B') if ref else None
+    if text is None:
+        return None
+    merges, trailers = Counter(), Counter()
+    for chunk in text.split('\x01')[1:]:
+        stamp, _, body = chunk.partition('\x02')
+        day = day_of_iso(stamp.strip())
+        merges[day] += 1
+        trailers[day] += bool(re.search(r'^Fix-Origin:', body, re.M))
+    return {day: {'merges': merges[day], 'merges_fix_trailer': trailers[day]} for day in days}
+
+
+def load_config(path, project):
+    try:
+        config = json.loads(Path(path).expanduser().read_text())
+        entry = config.get('projectCommands', {}).get(str(project), {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return entry if isinstance(entry, dict) else {}
+
+
+def input_path(entry, project, key):
+    value = entry.get(key, DEFAULTS[key])
+    return Path(value) if os.path.isabs(str(value)) else project / str(value)
+
+
+def write_csv(path, fields, rows):
+    with open(path, 'w', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: cell(row.get(k)) for k in fields})
+
+
+def cell(value):
+    if value is None:
+        return ''
+    if isinstance(value, float):
+        return f'{value:.4f}'.rstrip('0').rstrip('.') if value != int(value) else str(int(value))
+    return value
+
+
+def series(args, project, entry):
+    packets = read_jsonl(input_path(entry, project, 'outcomeLog'))
+    checks = read_jsonl(input_path(entry, project, 'unityCheckLog'))
+    slots = read_jsonl(input_path(entry, project, 'unitySlotLog'))
+    stamps = []
+    for row in packets or []:
+        try:
+            stamps.append(day_of_iso(row['ts']))
+        except (KeyError, ValueError, AttributeError):
+            pass
+    stamps += [day_of_epoch(r['ts_start']) for r in checks or [] if num(r.get('ts_start')) is not None]
+    stamps += [day_of_epoch(r['ts']) for r in slots or [] if num(r.get('ts')) is not None]
+    today = datetime.now(timezone.utc).date()
+    first = args.since or (min(stamps) if stamps else today)
+    last = args.until or (max(stamps) if stamps else today)
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    blocks, fields = [], ['date']
+    git = git_columns(project, days)
+    sources = [
+        ('outcome log', packets, lambda: packet_columns(packets, days),
+         list(packet_columns(packets or [], days[:1]).get(days[0], {})) if days else []),
+        ('unity check log', checks, lambda: unity_columns(checks, days),
+         list(unity_columns([], days[:1]).get(days[0], {})) if days else []),
+    ]
+    for name, data, build, cols in sources:
+        blocks.append(build() if data is not None else {})
+        fields += cols
+        print(f'{name}: ' + (f'{len(data)} rows' if data is not None else 'missing, columns empty'),
+              file=sys.stderr)
+    if slots is not None:
+        slot_data, cols = slot_columns(slots, days)
+    else:
+        slot_data, cols = {}, []
+    blocks.append(slot_data)
+    fields += cols
+    print('unity slot log: ' + (f'{len(slots)} rows' if slots is not None else 'missing, columns empty'),
+          file=sys.stderr)
+    blocks.append(git or {})
+    fields += ['merges', 'merges_fix_trailer']
+    print('git merges: ' + ('ok' if git is not None else 'unavailable, columns empty'), file=sys.stderr)
+    rows = []
+    for day in days:
+        row = {'date': day.isoformat()}
+        for block in blocks:
+            row.update(block.get(day, {}))
+        rows.append(row)
+    write_csv(args.out, fields, rows)
+    if args.long:
+        with open(args.long, 'w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['date', 'metric', 'value'])
+            for row in rows:
+                for key in fields[1:]:
+                    if row.get(key) is not None:
+                        writer.writerow([row['date'], key, cell(row[key])])
+    return 0
+
+
+def worktree_gauges(project):
+    text = git_out(project, 'worktree', 'list', '--porcelain')
+    if text is None:
+        return None, None, None
+    paths = [line[9:] for line in text.splitlines() if line.startswith('worktree ')]
+    dirty, ages, now = 0, [], datetime.now().timestamp()
+    for path in paths:
+        status = git_out(path, 'status', '--porcelain')
+        if not status or not status.strip():
+            continue
+        dirty += 1
+        mtimes = []
+        for line in status.splitlines():
+            name = line[3:].split(' -> ')[-1].strip('"')
+            try:
+                mtimes.append(os.stat(os.path.join(path, name)).st_mtime)
+            except OSError:
+                pass
+        if mtimes:
+            ages.append((now - max(mtimes)) / 3600)
+    return dirty, max(ages) if ages else (0 if dirty == 0 else None), len(paths)
+
+
+def gauge_value(command, cwd):
+    try:
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=120)
+        return int(result.stdout.strip()) if result.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError, TypeError):
+        return None
+
+
+def snapshot(args, project, entry):
+    dirty, oldest, total = worktree_gauges(project)
+    gauges = entry.get('gauges') if isinstance(entry.get('gauges'), dict) else {}
+    row = {'ts': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'dirty_worktrees': dirty,
+           'oldest_dirty_h': round(oldest, 2) if oldest is not None else None, 'worktrees_total': total}
+    for name, command in gauges.items():
+        row[name] = gauge_value(command, project)
+    fields = list(row)
+    exists = args.out.exists() and args.out.stat().st_size > 0
+    if exists:
+        with open(args.out, newline='') as stream:
+            header = next(csv.reader(stream), [])
+        if header != fields:
+            print(f'{args.out}: header {header} differs from current columns {fields}', file=sys.stderr)
+            return 2
+    with open(args.out, 'a', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        if not exists:
+            writer.writeheader()
+        writer.writerow({k: cell(v) for k, v in row.items()})
+    return 0
+
+
+def day(value):
+    return datetime.strptime(value, '%Y-%m-%d').date()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--project', type=Path, required=True, metavar='DIR')
+    parser.add_argument('--since', type=day, help='first UTC day (default: first day with data)')
+    parser.add_argument('--until', type=day, help='last UTC day, inclusive (default: last day with data)')
+    parser.add_argument('--out', type=Path, required=True, help='daily CSV, or snapshot CSV with --snapshot')
+    parser.add_argument('--long', type=Path, help='also write tidy date,metric,value rows')
+    parser.add_argument('--snapshot', action='store_true', help='append one row of current gauges')
+    parser.add_argument('--config', type=Path, default=Path('~/.claude/agent-kaizen.json'))
+    args = parser.parse_args()
+    project = args.project.expanduser().resolve()
+    entry = load_config(args.config, project)
+    return (snapshot if args.snapshot else series)(args, project, entry)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
