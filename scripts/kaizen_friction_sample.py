@@ -335,6 +335,7 @@ def query_processes(deadline):
         reader, writer = os.pipe()
         stack.callback(os.close, reader)
         pid = None
+        reap_failed = False
         try:
             try:
                 if cancelled or time.monotonic() >= query_deadline:
@@ -360,8 +361,10 @@ def query_processes(deadline):
                     pass
                 # A killed process group cannot continue running even if the bounded
                 # reap expires; the incomplete query is never used.
-                if wait_for_query(pid, deadline) is None:
-                    return None
+                # No return here: Python 3.14+ rejects return in finally (PEP 765).
+                reap_failed = wait_for_query(pid, deadline) is None
+    if reap_failed:
+        return None
     return output if status == 0 and not cancelled else None
 
 

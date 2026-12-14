@@ -44,6 +44,13 @@ if [ -n "$dispatch" ]; then
 $ds"
 fi
 
+oq=$(find_tool open-questions)
+if [ -n "$oq" ]; then
+  oql=$("$oq" list --repo "$PWD" 2>/dev/null)
+  [ -n "$oql" ] && add "Open questions (unanswered, from earlier sessions; ask the owner, then open-questions resolve ID --answer TEXT):
+$oql"
+fi
+
 if [ -f docs/kaizen/LEDGER.md ]; then
   n=$(python3 - docs/kaizen/LEDGER.md 2>/dev/null <<'PY'
 import datetime

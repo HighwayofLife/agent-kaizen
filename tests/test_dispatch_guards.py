@@ -1,4 +1,5 @@
 """Dispatch guards exercised with a fake Codex in isolated worktrees."""
+import json
 import os
 import shlex
 import signal
@@ -163,6 +164,25 @@ class DispatchGuardTests(StubCase):
         result = self.dispatch('-r', '0', code=1)
         self.assertIn('FAIL: require-change', result.stdout)
         self.assertEqual(self.report(result)[-1], 'STATUS: CHECKS FAILING')
+
+    def test_packet_event_id_records_one_round_per_attempt(self):
+        events = self.root / 'events.jsonl'
+        executable(self.bin / 'codex', FAKE_CODEX + "\nif number: pathlib.Path('tracked').write_text('fixed')\n")
+        self.env.update(PACKET_EVENT_ID='p-1', PACKET_EVENT_FILE=str(events))
+        self.assertEqual(self.report(self.dispatch('-k', 'true'))[-1], 'STATUS: DONE')
+        rows = [json.loads(line) for line in events.read_text().splitlines()]
+        self.assertEqual([(row['id'], row['state']) for row in rows], [('p-1', 'round-1'), ('p-1', 'round-2')])
+
+    def test_unwritable_packet_event_file_does_not_fail_dispatch(self):
+        executable(self.bin / 'codex', FAKE_CODEX + "\npathlib.Path('tracked').write_text('changed')\n")
+        self.env.update(PACKET_EVENT_ID='p-1', PACKET_EVENT_FILE=str(self.root / 'tracked-file' / 'x.jsonl'))
+        write(self.root / 'tracked-file', 'not a directory')
+        self.assertEqual(self.report(self.dispatch())[-1], 'STATUS: DONE')
+
+    def test_no_packet_event_id_writes_no_log(self):
+        executable(self.bin / 'codex', FAKE_CODEX + "\npathlib.Path('tracked').write_text('changed')\n")
+        self.dispatch()
+        self.assertFalse((self.work / 'out/packet-events.jsonl').exists())
 
     def test_output_directory_does_not_count_as_change(self):
         result = self.dispatch('-o', self.work / 'logs' / 'x', '-r', '0', code=1)

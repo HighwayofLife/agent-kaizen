@@ -240,6 +240,8 @@ Project files (`docs/kaizen/`), reports in `<Claude config dir>/audits/` and bac
 - **No-change guard:** an engineer run must change files, judged per Codex run. A run that changes nothing counts as a failure and is resumed. `--allow-no-change` turns this off. Planner, `none` and non-Git runs skip it. Ignored files do not count.
 - **Reason guard:** if the model name (from `-m` or `CODEX_DISPATCH_MODEL`) contains a token from `CODEX_DISPATCH_REASON_MODELS`, the brief needs a line `<Token> reason: <why>` or `Model reason: <why>` outside code fences. The default token is `sol`, the owner's name for a high-cost Codex tier. Set your own tokens, or an empty value to turn the guard off. Without the line, the script prints a refusal on stdout before it creates `out/`, then `STATUS: CODEX FAILED`, and exits 2. A model chosen only by the Codex config and resumed threads are not checked. The reason is copied into the report.
 
+- **Flow events:** with `PACKET_EVENT_ID` set, each Codex attempt appends a `round-N` event for that packet to `PACKET_EVENT_FILE` (default `out/packet-events.jsonl`), which `flow-report` reads. See [flow](docs/flow.md).
+
 Flags, timeouts and the report format are in [scripts/README.md](scripts/README.md).
 
 ## Skills
@@ -289,11 +291,11 @@ skills/             the loop, one SKILL.md per step (plain Markdown; readable wi
 agents/             kaizen-auditor (propose-only)
 hooks/              audit-notice and bash-burst (enabled by the plugin), plus opt-in guardrails:
                     limit-big-read, block-image-read, subagent-context, after-compact, session-notes
-                    (lists running dispatches and dirty worktrees, pending ledger rows and stale rules at session start)
+                    (lists running dispatches and dirty worktrees, pending ledger rows, stale rules and open questions at session start)
 scripts/            check-profile, token-audit (+ pricing.json), usage-series, usage-compare, usage-db, kaizen-backup (backups + undo), codex-dispatch, codex-run, codex-review,
                     dispatch-status, install-schedule, kaizen-scheduled, kaizen-link, packet-report,
                     kaizen-project-report, rules-lint (+ rules-lint.patterns), notes-ledger,
-                    packet-event, flow-report, experiment-check, brief-lint
+                    packet-event, flow-report, delivery-series, experiment-check, brief-lint
 templates/          starting points: global and project CLAUDE.md, orchestrator.md,
                     Codex AGENTS.md and config.toml, settings.example.json,
                     agent templates (scout, judge, swarm-lead, verifier, planner,

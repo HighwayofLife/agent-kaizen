@@ -23,6 +23,9 @@ environment:
                                 in the brief; empty turns the guard off
   CODEX_DISPATCH_CHECK_TIMEOUT  default for --check-timeout (seconds, default 1800)
   CODEX_DISPATCH_CODEX_TIMEOUT  default for --codex-timeout (seconds, default 0)
+  PACKET_EVENT_ID               when set, each Codex attempt appends round-N for this
+                                packet with scripts/packet-event (docs/flow.md)
+  PACKET_EVENT_FILE             event log for PACKET_EVENT_ID (default out/packet-events.jsonl)
 """
 
 
@@ -417,7 +420,16 @@ def main():
         require_change = initial is not None and args.p == "engineer" and not args.allow_no_change
         before, changed = initial, False
         failures = []
+        packet_id = os.environ.get("PACKET_EVENT_ID", "")
         for attempt in range(args.r + 1):
+            if packet_id:  # flow event; a failed write never fails the dispatch
+                try:
+                    subprocess.run([str(here / "packet-event"), packet_id, f"round-{attempt + 1}", "--file",
+                                    os.environ.get("PACKET_EVENT_FILE") or "out/packet-events.jsonl"],
+                                   cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=10, check=False)
+                except (OSError, subprocess.SubprocessError):
+                    pass
             log = out / f"codex-{attempt}.log"
             command = ([runner, "--resume", thread, args.e, str(brief)] if thread else
                        [runner, args.m or "", args.e, str(brief)]) + [str(argfile)]

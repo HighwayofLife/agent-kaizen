@@ -103,6 +103,10 @@ and every `-k` check runs in its own process group. SIGINT, SIGTERM or SIGHUP
 to `codex-dispatch` kills that group before it exits. SIGTERM exits 143 and
 SIGHUP exits 129.
 
+With `PACKET_EVENT_ID` set, each Codex attempt appends a `round-N` flow event for
+that packet through `packet-event`, to `PACKET_EVENT_FILE` (default
+`out/packet-events.jsonl`). A failed write never fails the dispatch.
+
 ## codex-run
 
 Internal Python runner used by dispatch. Install it beside `codex-dispatch`

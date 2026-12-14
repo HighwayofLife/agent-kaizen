@@ -149,6 +149,9 @@ class PreparationTests(unittest.TestCase):
                    + ' -->\n<!-- token-audit-complete -->\n')
         self.write(self.extract, raw)
         self.probe_path = self.write(self.obj.folder / "host-probe-disposable.json", json.dumps(self.probe))
+        # Keep file ages consistent with the fixed clock passed to prepare().
+        for path in (self.report, self.extract, self.probe_path):
+            os.utime(path, (self.current.timestamp(),) * 2)
 
     def mixed_scripts(self, *legacy, revision="518da76"):
         scripts = pathlib.Path(tempfile.mkdtemp(dir=self.root)) / "scripts"

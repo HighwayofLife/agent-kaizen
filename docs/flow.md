@@ -16,6 +16,7 @@ Each line is at most 4096 bytes including its newline. A single append is atomic
 Readers must skip lines that are not valid JSON, since a failed short write can leave a partial line.
 
 A failed write must never fail the caller's work. Callers should use `packet-event ... || true`.
+`scripts/codex-dispatch` records `round-N` for each Codex attempt when `PACKET_EVENT_ID` is set (log: `PACKET_EVENT_FILE`, default `out/packet-events.jsonl`).
 Exit codes are 0 for written, 1 for write failed, and 2 for invalid input.
 
 Report conventions: see the Report section.

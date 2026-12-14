@@ -2,7 +2,7 @@
   "source": {
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
     "openai": "https://developers.openai.com/api/docs/pricing",
-    "checked": "2026-11-10",
+    "checked": "2026-12-02",
     "note": "Published API list prices (OpenAI: Standard tier, prompts up to 272K tokens). Most users are on subscriptions: token-audit uses these as a cost weighting, not a bill. Update when a vendor changes prices."
   },
   "unit": "USD per million tokens",
@@ -21,6 +21,8 @@
       "over_threshold": {"prompt_tokens": 100000, "input": 0.5, "cache_write_5m": 0.625, "cache_write_1h": 1, "cache_read": 0.05, "output": 2.5}
     },
     "claude-haiku-4-5": {"input": 1, "cache_write_5m": 1.25, "cache_write_1h": 2, "cache_read": 0.1, "output": 5},
+    "gpt-6.2-astra": {"input": 8, "cached_input": 0.4, "output": 40},
+    "gpt-6.2-sol": {"input": 2, "cached_input": 0.1, "output": 10},
     "gpt-6.1-sol": {"input": 2, "cached_input": 0.1, "output": 10},
     "gpt-6.1-terra": {"input": 1, "cached_input": 0.05, "output": 5},
     "gpt-6-astra": {"input": 10, "cached_input": 1, "output": 50},
@@ -46,6 +48,8 @@
     "opus": "claude-opus-5-5",
     "sonnet": "claude-sonnet-5-5",
     "haiku": "claude-haiku-5-5",
+    "gpt-6.2-astra": "gpt-6.2-astra",
+    "gpt-6.2-sol": "gpt-6.2-sol",
     "gpt-6.1-sol": "gpt-6.1-sol",
     "gpt-6.1-terra": "gpt-6.1-terra",
     "gpt-6-astra": "gpt-6-astra",

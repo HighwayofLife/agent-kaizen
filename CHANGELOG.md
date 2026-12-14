@@ -2,6 +2,23 @@
 
 Versions follow `version` in `.claude-plugin/plugin.json`. A GitHub marketplace install only picks up a release when that number changes.
 
+## 0.15.3 (2026-12-14)
+
+### Added
+
+- `scripts/delivery-series` writes daily delivery and check metrics (UTC days, zero-filled) for a project, backfilled from its outcome log, Unity check and slot logs and git. `--long` adds tidy `date,metric,value` rows; `--snapshot` appends one row of current gauges (dirty worktrees and configured gauge commands), which cannot be backfilled.
+- `scripts/codex-dispatch` appends a `round-N` flow event for each Codex attempt when `PACKET_EVENT_ID` is set, using `scripts/packet-event` and `PACKET_EVENT_FILE` (default `out/packet-events.jsonl`). A failed write never fails the dispatch. Without the variable nothing is written.
+
+### Fixed
+
+- `tests/test_friction_prepare.py` sets the fixture files' modification times to its fixed clock. Evidence rewritten during a test got a real, later mtime, so `prepare()` refused it as stale and `test_candidate_ids_suppression_and_pending_imports` failed whenever the run took more than a couple of seconds.
+- `scripts/pricing.json` now lists `gpt-6.2-astra` and `gpt-6.2-sol`, copied from the OpenAI pricing page (Standard tier). Codex cost for these models was understated because they had no price. `source.checked` is 2026-12-02.
+- `scripts/kaizen_friction_sample.py` no longer returns from a `finally` block. Python 3.14+ warns on it (PEP 765), and the warning on stderr failed 15 sampler tests on Python 3.15.
+
+### Changed
+
+- `hooks/session-notes.sh` lists open questions from an `open-questions` tool when one is on PATH or in the Claude config `bin/`. Without the tool it prints nothing, like the dispatch-status section.
+
 ## 0.15.2 (2026-11-20)
 
 ### Fixed
