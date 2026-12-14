@@ -40,7 +40,7 @@ SCRIPTS = {
     "codex-dispatch": "codex-dispatch", "codex-run": "codex-run",
     "codex_common.py": "codex_common.py", "dispatch-status": "dispatch-status",
     "prompts": "prompts", "preambles": "preambles",
-    "packet-event": "packet-event", "flow-report": "flow-report",
+    "packet-event": "packet-event", "flow-report": "flow-report", "delivery-series": "delivery-series",
     "experiment-check": "experiment-check", "brief-lint": "brief-lint",
     "kaizen-friction-catalog.json": "friction-catalog.json", "kaizen-host-probe": "host-probe",
     "kaizen-worktree-prune": "worktree-prune", "kaizen-host-fix": "host-fix",

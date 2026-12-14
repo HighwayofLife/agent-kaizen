@@ -2,6 +2,12 @@
 
 Versions follow `version` in `.claude-plugin/plugin.json`. A GitHub marketplace install only picks up a release when that number changes.
 
+## 0.15.4 (2026-12-14)
+
+### Fixed
+
+- Release of 0.15.3, which was tagged but never released. `scripts/kaizen-link` now registers `scripts/delivery-series`, so linked plugin copies include it; the repo test that every script is registered failed on 0.15.3.
+
 ## 0.15.3 (2026-12-14)
 
 ### Added
